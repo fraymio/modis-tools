@@ -1,8 +1,10 @@
 import pytest
+import requests
 
 from datetime import datetime, timedelta
+from unittest.mock import Mock, patch
 
-from modis_tools.auth import ModisSession, has_download_cookies
+from modis_tools.auth import ModisSession, fetch_earthdata_token, has_download_cookies
 
 
 class TestModisSession:
@@ -132,3 +134,47 @@ class TestDownloadCookies:
         expected = False
 
         assert has_download_cookies(session_with_cookies) == expected
+
+
+class TestTokenAuth:
+    def test_token_sets_bearer_header(self):
+        modis = ModisSession(token="abc")
+        request = requests.Request("GET", "https://example.com").prepare()
+
+        modis.session.auth(request)
+
+        assert request.headers["Authorization"] == "Bearer abc"
+        assert modis.uses_token
+
+    def test_username_and_password_do_not_use_a_token(self):
+        assert not ModisSession("user", "password").uses_token
+
+    def test_token_is_dropped_on_redirect_to_another_host(self):
+        modis = ModisSession(token="abc")
+        modis.session.trust_env = False
+        original = requests.Request(
+            "GET", "https://data.lpdaac.earthdatacloud.nasa.gov/file.h5"
+        ).prepare()
+        modis.session.auth(original)
+        redirect = requests.Response()
+        redirect.request = original
+        follow_up = original.copy()
+        follow_up.prepare_url("https://bucket.s3.us-west-2.amazonaws.com/file.h5", {})
+
+        modis.session.rebuild_auth(follow_up, redirect)
+
+        assert "Authorization" not in follow_up.headers
+
+
+class TestFetchEarthdataToken:
+    def test_returns_the_access_token(self):
+        response = Mock(json=Mock(return_value={"access_token": "tok"}))
+
+        with patch("modis_tools.auth.requests.post", return_value=response) as post:
+            token = fetch_earthdata_token("user", "password")
+
+        assert token == "tok"
+        assert post.call_args.args[0] == (
+            "https://urs.earthdata.nasa.gov/api/users/find_or_create_token"
+        )
+        response.raise_for_status.assert_called_once()
