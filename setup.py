@@ -8,7 +8,7 @@ with open("requirements.txt", "r", encoding="utf-8") as fh:
 
 setuptools.setup(
     name="modis_tools",
-    version="2.0.2",
+    version="2.1.0",
     author="fraym",
     author_email="datascience@fraym.io",
     description="Tools for working with the MODIS API and MODIS data.",
@@ -18,10 +18,10 @@ setuptools.setup(
     packages=setuptools.find_packages(),
     classifiers=[
         "Development Status :: 5 - Production/Stable",
-        "Programming Language :: Python :: 3.7",
+        "Programming Language :: Python :: 3.8",
         "Operating System :: OS Independent",
     ],
-    python_requires=">=3.7",
+    python_requires=">=3.8",
     install_requires=install_requires,
     extras_require={
         "test": ["pytest"],
