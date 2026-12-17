@@ -6,14 +6,56 @@ from netrc import netrc
 from pathlib import Path
 from typing import Optional, Union
 
+import requests
 from requests import sessions
-from requests.auth import HTTPBasicAuth
+from requests.auth import AuthBase, HTTPBasicAuth
 
 from .constants.urls import URLs
 
+EDL_TOKEN_TIMEOUT = 30
+
+
+class BearerAuth(AuthBase):
+    """Send an Earthdata Login user token as `Authorization: Bearer <token>`.
+
+    Set as `session.auth`, it is applied to the first request only. When a
+    download redirects to another host (e.g. a presigned S3 URL), requests
+    strips the header, so the token never leaves Earthdata.
+    """
+
+    def __init__(self, token: str):
+        self.token = token
+
+    def __call__(self, request):
+        request.headers["Authorization"] = f"Bearer {self.token}"
+        return request
+
+
+def fetch_earthdata_token(
+    username: str, password: str, timeout: float = EDL_TOKEN_TIMEOUT
+) -> str:
+    """Return an Earthdata Login user token, creating one if none exists.
+
+    Tokens last 60 days and a user may hold at most two, so this reuses an
+    existing token rather than creating a new one.
+    """
+    resp = requests.post(
+        f"https://{URLs.URS.value}/api/users/find_or_create_token",
+        auth=HTTPBasicAuth(username, password),
+        headers={"Accept": "application/json"},
+        timeout=timeout,
+    )
+    resp.raise_for_status()
+    return resp.json()["access_token"]
+
 
 class ModisSession:
-    """Auth session for querying and downloading MODIS data."""
+    """Auth session for querying and downloading MODIS data.
+
+    Credentials are used in this order: `auth`, `token` (an Earthdata
+    Login user token, see `fetch_earthdata_token`), `username` and
+    `password`, then the Earthdata entry in `~/.netrc`.
+    """
 
     session: sessions.Session
 
@@ -22,12 +64,15 @@ class ModisSession:
         username: Optional[str] = None,
         password: Optional[str] = None,
         auth: Optional[HTTPBasicAuth] = None,
+        token: Optional[str] = None,
     ):
         self.username = username
         self.password = password
         self.session = sessions.Session()
         if auth:
             self.session.auth = auth
+        elif token:
+            self.session.auth = BearerAuth(token)
         elif username is not None and password is not None:
             self.session.auth = HTTPBasicAuth(username, password)
         else:
@@ -42,6 +87,11 @@ class ModisSession:
                 )
 
             self.session.auth = HTTPBasicAuth(username, password)
+
+    @property
+    def uses_token(self) -> bool:
+        """Whether requests authenticate with an Earthdata Login user token."""
+        return isinstance(self.session.auth, BearerAuth)
 
     def __enter__(self):
         return self.session
