@@ -297,12 +297,7 @@ class GranuleHandler:
         with req:
             resumed = offset > 0 and cls._range_start(req) == offset
             total = cls._total_size(req, offset if resumed else 0)
-            if (
-                not force
-                and not offset
-                and file_path.exists()
-                and file_path.stat().st_size == total
-            ):
+            if not force and file_path.exists() and file_path.stat().st_size == total:
                 return
             if offset and not resumed:
                 logger.info("Server ignored range for %s; restarting", file_path.name)
