@@ -217,8 +217,8 @@ GranuleHandler.download_from_granules(nigeria_granules, modis_session=session, t
 Each file is written to `<name>.part` and only renamed to its final name once
 its size matches what the server announced. Dropped connections, timeouts,
 short reads and 429/5xx responses are retried (`retries=5` by default, with
-exponential backoff capped at 60s), resuming from the partial file when the server honours
-range requests. `timeout` sets the seconds to connect and to wait between
+exponential backoff capped at 60s, set the first wait with `backoff`). Each
+retry downloads the file again from the start. `timeout` sets the seconds to connect and to wait between
 chunks. A download that ends on the Earthdata Login page raises
 `EarthdataLoginError` instead of saving the page.
 

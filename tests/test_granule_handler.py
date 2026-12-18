@@ -60,18 +60,6 @@ class FakeResponse:
         self.close()
 
 
-def partial(start: int, body: bytes = CONTENT) -> FakeResponse:
-    rest = body[start:]
-    return FakeResponse(
-        206,
-        rest,
-        {
-            "Content-Length": str(len(rest)),
-            "Content-Range": f"bytes {start}-{len(body) - 1}/{len(body)}",
-        },
-    )
-
-
 @pytest.fixture
 def session():
     return ModisSession(token="test-token")
@@ -93,25 +81,18 @@ class TestDownloadFromUrls:
         assert paths[0].read_bytes() == CONTENT
         assert not (tmp_path / "X.h5.part").exists()
 
-    def test_resumes_a_short_read_with_a_range_request(self, session, tmp_path):
-        responses = [FakeResponse(fail_after=4), partial(4)]
+    def test_restarts_a_short_read_from_the_first_byte(self, session, tmp_path):
+        responses = [FakeResponse(fail_after=4), FakeResponse()]
 
         paths, get = download(session, tmp_path, responses)
 
         assert paths[0].read_bytes() == CONTENT
-        assert get.call_args_list[1].kwargs["headers"]["Range"] == "bytes=4-"
-
-    def test_restarts_when_the_server_ignores_the_range(self, session, tmp_path):
-        responses = [FakeResponse(fail_after=4), FakeResponse()]
-
-        paths, _ = download(session, tmp_path, responses)
-
-        assert paths[0].read_bytes() == CONTENT
+        assert all("Range" not in c.kwargs["headers"] for c in get.call_args_list)
 
     def test_retries_when_fewer_bytes_arrive_than_announced(self, session, tmp_path):
         truncated = FakeResponse(body=CONTENT[:6], headers={"Content-Length": "10"})
 
-        paths, _ = download(session, tmp_path, [truncated, partial(6)])
+        paths, _ = download(session, tmp_path, [truncated, FakeResponse()])
 
         assert paths[0].read_bytes() == CONTENT
 
@@ -144,12 +125,26 @@ class TestDownloadFromUrls:
 
         assert not (tmp_path / "X.h5").exists()
 
-    def test_restarts_when_the_range_is_not_satisfiable(self, session, tmp_path):
-        (tmp_path / "X.h5.part").write_bytes(b"stale bytes beyond the end")
+    def test_overwrites_a_part_file_left_by_an_earlier_run(self, session, tmp_path):
+        (tmp_path / "X.h5.part").write_bytes(b"stale bytes")
 
-        paths, _ = download(session, tmp_path, [FakeResponse(416), FakeResponse()])
+        paths, get = download(session, tmp_path, [FakeResponse()])
 
         assert paths[0].read_bytes() == CONTENT
+        assert "Range" not in get.call_args.kwargs["headers"]
+        assert not (tmp_path / "X.h5.part").exists()
+
+    def test_keeps_a_complete_file_and_removes_a_leftover_part_file(
+        self, session, tmp_path
+    ):
+        existing = tmp_path / "X.h5"
+        existing.write_bytes(b"9876543210")
+        (tmp_path / "X.h5.part").write_bytes(b"stale")
+
+        download(session, tmp_path, [FakeResponse()])
+
+        assert existing.read_bytes() == b"9876543210"
+        assert not (tmp_path / "X.h5.part").exists()
 
     def test_keeps_an_existing_complete_file(self, session, tmp_path):
         existing = tmp_path / "X.h5"
