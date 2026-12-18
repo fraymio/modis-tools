@@ -24,9 +24,9 @@ T = TypeVar("T")
 Timeout = Union[float, Tuple[float, float]]
 
 DEFAULT_RETRIES = 5
-DEFAULT_TIMEOUT: Tuple[float, float] = (30, 300)
-DEFAULT_BACKOFF = 5.0
-MAX_BACKOFF = 60.0
+DEFAULT_TIMEOUT_SECONDS: Tuple[float, float] = (30, 300)
+DEFAULT_BACKOFF_SECONDS = 5.0
+MAX_BACKOFF_SECONDS = 60.0
 RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 PART_SUFFIX = ".part"
 _CONTENT_RANGE = re.compile(r"bytes (\d+)-(\d+)/(\d+|\*)")
@@ -67,7 +67,7 @@ class GranuleHandler:
         path: Optional[str] = None,
         force: bool = False,
         retries: int = DEFAULT_RETRIES,
-        timeout: Timeout = DEFAULT_TIMEOUT,
+        timeout: Timeout = DEFAULT_TIMEOUT_SECONDS,
     ) -> List[Path]:
         """Download the corresponding raster file for each item in `granules`
 
@@ -175,12 +175,12 @@ class GranuleHandler:
         force: bool = False,
         disable: bool = True,
         retries: int = DEFAULT_RETRIES,
-        timeout: Timeout = DEFAULT_TIMEOUT,
-        backoff: float = DEFAULT_BACKOFF,
+        timeout: Timeout = DEFAULT_TIMEOUT_SECONDS,
+        backoff: float = DEFAULT_BACKOFF_SECONDS,
     ) -> List[Path]:
         """Save file locally using remote name.
 
-        Each file is written to ``<name>.part`` and renamed once its size
+        Each file is written to `name`.part` and renamed once its size
         matches what the server announced, so a file at the final path is
         always complete.
 
@@ -249,7 +249,7 @@ class GranuleHandler:
                 if not _is_retryable(err) or attempt >= retries:
                     raise
                 attempt += 1
-                delay = min(backoff * 2 ** (attempt - 1), MAX_BACKOFF)
+                delay = min(backoff * 2 ** (attempt - 1), MAX_BACKOFF_SECONDS)
                 logger.warning(
                     "Download of %s failed (%s); retry %d of %d in %.0fs",
                     file_path.name,
@@ -334,7 +334,7 @@ class GranuleHandler:
         modis_session: ModisSession,
         stream: Optional[bool] = True,
         headers: Optional[dict] = None,
-        timeout: Optional[Timeout] = DEFAULT_TIMEOUT,
+        timeout: Optional[Timeout] = DEFAULT_TIMEOUT_SECONDS,
     ) -> Response:
         """
         Get request for MODIS file url. Raise an error if no file content or
@@ -390,7 +390,7 @@ class GranuleHandler:
     def _get_location(
         url: HttpUrl,
         modis_session: ModisSession,
-        timeout: Optional[Timeout] = DEFAULT_TIMEOUT,
+        timeout: Optional[Timeout] = DEFAULT_TIMEOUT_SECONDS,
     ) -> str:
         """Make initial request to fetch file location from header."""
         session = modis_session.session
