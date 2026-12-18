@@ -291,7 +291,7 @@ class GranuleHandler:
                 # The partial file is not a prefix of the remote file.
                 part_path.unlink(missing_ok=True)
                 raise IncompleteDownloadError(
-                    f"Range not satisfiable for {file_path.name}; restarting"
+                    f"Range not satisfiable for {file_path.name}"
                 ) from err
             raise
         with req:
