@@ -1,6 +1,5 @@
 import logging
 import os
-import re
 import time
 from multiprocessing import cpu_count
 from pathlib import Path
@@ -29,7 +28,6 @@ DEFAULT_BACKOFF_SECONDS = 5.0
 MAX_BACKOFF_SECONDS = 60.0
 RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 PART_SUFFIX = ".part"
-_CONTENT_RANGE = re.compile(r"bytes (\d+)-(\d+)/(\d+|\*)")
 
 
 class IncompleteDownloadError(IOError):
@@ -92,8 +90,7 @@ class GranuleHandler:
                 matches remote content size. Defaults to False.
             retries (int, optional): How many times to retry a file after a
                 dropped connection, a timeout, a 429 or 5xx response, or a
-                short read. Retries resume from the partial file when the
-                server honours range requests.
+                short read. Each retry downloads the file from the start.
             timeout (optional): Seconds to wait to connect and between chunks,
                 as one number or a (connect, read) pair.
             backoff (float, optional): Seconds before the first retry,
@@ -239,12 +236,11 @@ class GranuleHandler:
     ) -> None:
         """Download `url` to `file_path`, retrying transient failures.
 
-        Every attempt starts again from `url`, so expired redirect targets
-        (cookies, presigned URLs) are fetched afresh.
+        Every attempt starts again from `url` and from the first byte, so
+        expired redirect targets (cookies, presigned URLs) are fetched afresh
+        and a file is never stitched together from two responses.
         """
         part_path = file_path.with_name(file_path.name + PART_SUFFIX)
-        if force:
-            part_path.unlink(missing_ok=True)
         attempt = 0
         while True:
             try:
@@ -277,31 +273,16 @@ class GranuleHandler:
         force: bool,
         timeout: Timeout,
     ) -> None:
-        """One request: resume `part_path` if the server allows, else start over."""
-        offset = part_path.stat().st_size if part_path.exists() else 0
-        # Ask for the stored bytes: a decoded body would break both the size
-        # check and the resume offset.
+        """One request: write the whole file to `part_path`, then rename it."""
+        # Ask for the stored bytes: a decoded body would break the size check.
         headers = {"Accept-Encoding": "identity"}
-        if offset:
-            headers["Range"] = f"bytes={offset}-"
-        try:
-            req = cls._get(url, modis_session, headers=headers, timeout=timeout)
-        except requests.HTTPError as err:
-            if err.response is not None and err.response.status_code == 416:
-                # The partial file is not a prefix of the remote file.
-                part_path.unlink(missing_ok=True)
-                raise IncompleteDownloadError(
-                    f"Range not satisfiable for {file_path.name}"
-                ) from err
-            raise
+        req = cls._get(url, modis_session, headers=headers, timeout=timeout)
         with req:
-            resumed = offset > 0 and cls._range_start(req) == offset
-            total = cls._total_size(req, offset if resumed else 0)
+            total = int(req.headers.get("Content-Length", -1))
             if not force and file_path.exists() and file_path.stat().st_size == total:
+                part_path.unlink(missing_ok=True)
                 return
-            if offset and not resumed:
-                logger.info("Server ignored range for %s; restarting", file_path.name)
-            with open(part_path, "ab" if resumed else "wb") as handle:
+            with open(part_path, "wb") as handle:
                 for chunk in req.iter_content(chunk_size=2**20):
                     handle.write(chunk)
         received = part_path.stat().st_size
@@ -310,24 +291,6 @@ class GranuleHandler:
                 f"{file_path.name}: received {received} of {total} bytes"
             )
         os.replace(part_path, file_path)
-
-    @staticmethod
-    def _range_start(req: Response) -> Optional[int]:
-        """First byte of a 206 response, or None for any other response."""
-        if req.status_code != 206:
-            return None
-        match = _CONTENT_RANGE.fullmatch(req.headers.get("Content-Range", ""))
-        return int(match.group(1)) if match else None
-
-    @staticmethod
-    def _total_size(req: Response, offset: int) -> int:
-        """Size of the whole remote file in bytes, or -1 if unknown."""
-        if req.status_code == 206:
-            match = _CONTENT_RANGE.fullmatch(req.headers.get("Content-Range", ""))
-            if match and match.group(3) != "*":
-                return int(match.group(3))
-        content_length = int(req.headers.get("Content-Length", -1))
-        return offset + content_length if content_length >= 0 else -1
 
     @classmethod
     def _get(
@@ -345,7 +308,7 @@ class GranuleHandler:
         :param stream return content as chunked stream of data
         :type bool
 
-        :param headers extra request headers, e.g. Range
+        :param headers extra request headers
         :type dict
 
         :param timeout seconds to connect and to wait between chunks
