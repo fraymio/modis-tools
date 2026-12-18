@@ -68,6 +68,7 @@ class GranuleHandler:
         force: bool = False,
         retries: int = DEFAULT_RETRIES,
         timeout: Timeout = DEFAULT_TIMEOUT_SECONDS,
+        backoff: float = DEFAULT_BACKOFF_SECONDS,
     ) -> List[Path]:
         """Download the corresponding raster file for each item in `granules`
 
@@ -95,6 +96,8 @@ class GranuleHandler:
                 server honours range requests.
             timeout (optional): Seconds to wait to connect and between chunks,
                 as one number or a (connect, read) pair.
+            backoff (float, optional): Seconds before the first retry,
+                doubling each time up to 60. Defaults to 5.
 
         Returns:
             List[str]: Path to the newly downloaded file(s)
@@ -110,11 +113,15 @@ class GranuleHandler:
                 disable=False,
                 retries=retries,
                 timeout=timeout,
+                backoff=backoff,
             )
         n_threads = threads if threads > 1 else cpu_count() + 1 + threads
         result = process_map(
             cls.wrapper_download_from_urls,
-            ((u, modis_session, path, force, True, retries, timeout) for u in urls),
+            (
+                (u, modis_session, path, force, True, retries, timeout, backoff)
+                for u in urls
+            ),
             max_workers=n_threads,
             total=len(urls),
             desc="Downloading",
