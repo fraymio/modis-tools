@@ -84,6 +84,21 @@ remove_earthdata_netrc()
 ...
 ```
 
+#### Earthdata Login token
+
+Files hosted in Earthdata Cloud (e.g. `data.lpdaac.earthdatacloud.nasa.gov`)
+can be downloaded with an [Earthdata Login user
+token](https://urs.earthdata.nasa.gov/documentation/for_users/user_token)
+instead of the username/password redirect flow. `fetch_earthdata_token` reuses
+an existing token (they last 60 days, at most two per user) or creates one.
+
+```python
+from modis_tools.auth import ModisSession, fetch_earthdata_token
+
+token = fetch_earthdata_token(username, password)
+session = ModisSession(token=token)
+```
+
 ### Query Parameters
 
 You can interact with the Earthdata Search API to browse collections and granules via the `CollectionApi` and `GranuleApi` classes respectively. Most query parameters for collections and granules listed in the [Earthdata documentation](https://cmr.earthdata.nasa.gov/search/site/docs/search/api.html) can be passed directly to either class's `query()` method. 
@@ -195,6 +210,20 @@ The `threads` parameter in `GranuleHandler.download_from_granules()` specifies h
 
 ```python
 GranuleHandler.download_from_granules(nigeria_granules, modis_session=session, threads=-1)
+```
+
+#### Retries and partial files
+
+Each file is written to `<name>.part` and only renamed to its final name once
+its size matches what the server announced. Dropped connections, timeouts,
+short reads and 429/5xx responses are retried (`retries=5` by default, with
+exponential backoff capped at 60s, set the first wait with `backoff`). Each
+retry downloads the file again from the start. `timeout` sets the seconds to connect and to wait between
+chunks. A download that ends on the Earthdata Login page raises
+`EarthdataLoginError` instead of saving the page.
+
+```python
+GranuleHandler.download_from_granules(granules, session, retries=10, timeout=(30, 600))
 ```
 
 #### MODIS Data Types
